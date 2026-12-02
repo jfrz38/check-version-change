@@ -1,0 +1,176 @@
+name: Update Dependabot dist bundle
+
+on:
+  pull_request_target:
+    types:
+      - opened
+      - synchronize
+      - reopened
+    branches:
+      - develop
+
+permissions: {}
+
+jobs:
+  build:
+    if: >-
+      github.actor == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'dependabot/npm_and_yarn/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      dist-changed: ${{ steps.dist.outputs.changed }}
+
+    steps:
+      - name: Check out Dependabot pull request
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6.1.1
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build and verify dist bundle
+        id: dist
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          make build
+
+          mapfile -t changed_files < <(git diff --name-only)
+          if [[ ${#changed_files[@]} -eq 0 ]]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [[ ${#changed_files[@]} -ne 1 || "${changed_files[0]}" != "dist/index.js" ]]; then
+            echo "::error::The build changed files other than dist/index.js."
+            printf '%s\n' "${changed_files[@]}"
+            exit 1
+          fi
+
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload rebuilt dist bundle
+        if: steps.dist.outputs.changed == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: dependabot-dist
+          path: dist/index.js
+          if-no-files-found: error
+          retention-days: 1
+
+  commit:
+    if: needs.build.outputs.dist-changed == 'true'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: write
+
+    steps:
+      - name: Download rebuilt dist bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: dependabot-dist
+          path: dist
+
+      - name: Prepare GitHub API payload
+        shell: bash
+        env:
+          BLOB_PAYLOAD_PATH: ${{ runner.temp }}/dependabot-dist-blob.json
+        run: |
+          node -e "
+            const fs = require('node:fs');
+            fs.writeFileSync(process.env.BLOB_PAYLOAD_PATH, JSON.stringify({
+              content: fs.readFileSync('dist/index.js').toString('base64'),
+              encoding: 'base64'
+            }));
+          "
+
+      - name: Commit dist bundle and rerun CI
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          BLOB_PAYLOAD_PATH: ${{ runner.temp }}/dependabot-dist-blob.json
+        run: |
+          set -euo pipefail
+
+          api() {
+            /usr/bin/curl \
+              --fail-with-body \
+              --silent \
+              --show-error \
+              --header "Accept: application/vnd.github+json" \
+              --header "Authorization: Bearer ${GH_TOKEN}" \
+              --header "X-GitHub-Api-Version: 2022-11-28" \
+              "$@"
+          }
+
+          blob_response="$(api \
+            --request POST \
+            --data-binary "@${BLOB_PAYLOAD_PATH}" \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/git/blobs")"
+          blob_sha="$(/usr/bin/jq --exit-status --raw-output '.sha' <<< "${blob_response}")"
+
+          tree_payload="$(/usr/bin/jq --compact-output --null-input \
+            --arg base_tree "${EXPECTED_HEAD_SHA}" \
+            --arg blob_sha "${blob_sha}" \
+            '{
+              base_tree: $base_tree,
+              tree: [{
+                path: "dist/index.js",
+                mode: "100644",
+                type: "blob",
+                sha: $blob_sha
+              }]
+            }')"
+          tree_response="$(api \
+            --request POST \
+            --data "${tree_payload}" \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/git/trees")"
+          tree_sha="$(/usr/bin/jq --exit-status --raw-output '.sha' <<< "${tree_response}")"
+
+          commit_payload="$(/usr/bin/jq --compact-output --null-input \
+            --arg tree "${tree_sha}" \
+            --arg parent "${EXPECTED_HEAD_SHA}" \
+            '{
+              message: "chore: rebuild dist after dependency update",
+              tree: $tree,
+              parents: [$parent]
+            }')"
+          commit_response="$(api \
+            --request POST \
+            --data "${commit_payload}" \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/git/commits")"
+          commit_sha="$(/usr/bin/jq --exit-status --raw-output '.sha' <<< "${commit_response}")"
+
+          update_ref_payload="$(/usr/bin/jq --compact-output --null-input \
+            --arg sha "${commit_sha}" \
+            '{ sha: $sha, force: false }')"
+          api \
+            --request PATCH \
+            --data "${update_ref_payload}" \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/git/refs/heads/${HEAD_REF}"
+
+          dispatch_payload="$(/usr/bin/jq --compact-output --null-input \
+            --arg ref "${HEAD_REF}" \
+            '{ ref: $ref }')"
+          api \
+            --request POST \
+            --data "${dispatch_payload}" \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/dispatches"
