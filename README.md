@@ -5,7 +5,7 @@
 [![GitHub Marketplace](https://img.shields.io/badge/marketplace-check--version--change-blue?logo=githubactions)](https://github.com/marketplace/actions/check-version-change)
 [![License](https://img.shields.io/github/license/jfrz38/check-version-change)](LICENSE)
 
-`check-version-change` is a production-oriented GitHub Action that compares a version declared in your repository with either the latest version published to a package registry or marketplace, an exact OCI tag, or the version stored in another Git ref, then exposes the result as workflow outputs.
+`check-version-change` is a production-oriented GitHub Action that compares a version declared in your repository with either the latest version published to a package registry or marketplace, an exact OCI tag, a version exposed at an HTTPS URL, or the version stored in another Git ref, then exposes the result as workflow outputs.
 
 Use it to gate publish jobs, detect whether a package version changed in a pull request, check whether its OCI tag already exists, or compare the current project version against `npm`, `PyPI`, `Maven Central`, `crates.io`, the `Go module proxy`, or the `VS Code Marketplace`.
 
@@ -99,7 +99,7 @@ For VS Code extensions, pass the registry explicitly because `package.json` defa
 
 ## Raw File Example
 
-Use `file-format: raw` to compare a version extracted from any file against the same file in another Git ref. Raw mode requires `compare-source: git-ref` and a `version-pattern` with exactly one capture group:
+Use `file-format: raw` to compare a version extracted from any file against the same file in another Git ref or a version exposed at an HTTPS URL. Raw mode requires `compare-source: git-ref` or `http` and a `version-pattern` with exactly one capture group:
 
 ```yaml
 - id: generator-version
@@ -152,6 +152,54 @@ steps:
 
 When `package.json` contains version `1.2.3`, this checks `ghcr.io/acme/my-plugin:v1.2.3`. Public repositories can omit `oci-token`. The action only checks tag existence and returns its manifest digest; it does not download or compare artifact contents.
 
+## HTTP Comparison
+
+Compare a local version with a version exposed at any HTTPS URL. The URL and response format are chosen by you: `/version` is not a standard endpoint and is not created by this action or by Cloudflare Workers.
+
+For JSON, use a **JSON Pointer** to select a non-empty string:
+
+```yaml
+- id: version-check
+  uses: jfrz38/check-version-change@v1
+  with:
+    file-path: package.json
+    compare-source: http
+    compare-url: https://app.example.com/metadata
+    compare-json-pointer: /build/version
+    compare-http-headers: |
+      {"Authorization": ${{ toJSON(format('Bearer {0}', secrets.VERSION_ENDPOINT_TOKEN)) }}}
+```
+
+For `{"build":{"version":"1.2.3"}}`, `/build/version` selects `1.2.3`. Arrays use indices, such as `/releases/0/version`. Escape `/` in a key as `~1` and `~` as `~0`. JSON Pointer is not jq or JSONPath: filters, transformations, URI fragments (`#/version`) and selecting the document root are not supported. Numbers, objects, arrays, booleans and null are rejected rather than converted to strings. Omit `compare-http-headers` for public endpoints.
+
+For text, use a regex with exactly one capture group:
+
+```yaml
+- id: version-check
+  uses: jfrz38/check-version-change@v1
+  with:
+    file-path: VERSION
+    file-format: raw
+    version-pattern: 'local = (\S+)'
+    compare-source: http
+    compare-url: https://app.example.com/release.txt
+    compare-version-pattern: 'release: (\S+)'
+```
+
+The local `version-pattern` and remote `compare-version-pattern` are independent. Remote regex uses JavaScript syntax with the multiline flag and extracts the first match. Provide exactly one of `compare-version-pattern` or `compare-json-pointer`; HTTP-specific inputs are rejected with other comparison sources.
+
+HTTP comparisons reuse `changed`, `compared-version`, `published-version`, `is-higher` and the existing failure policies. `comparison-source-detected` is `http`; Git, registry and OCI outputs retain their neutral values. This compares the version **reported by the URL**, not code or artifact identity, nor every version participating in a gradual deployment.
+
+### HTTP limits and security
+
+- GET over HTTPS only, with no embedded URL credentials or fragments. Redirects are rejected: configure the final URL.
+- A 10-second total timeout covers the request, retry and body reading. Network failures before receiving a response and 5xx statuses are retried once; other statuses and body-reading errors fail without retry.
+- Responses are limited to 1 MiB. A 404, invalid JSON, missing field, empty version or failed regex is an error, not an initial version. `allow-missing-compare-file` applies only to Git.
+- Optional headers must be a JSON object of string values. Transport headers such as `Host`, `Content-Length`, `Connection` and `Transfer-Encoding` cannot be overridden. Header values are masked as secrets; request URLs, headers and response bodies are not included in HTTP errors.
+- Keep credentials in GitHub Secrets and use `toJSON` when interpolating them into the header object. No Cloudflare Account ID or API token is needed unless the URL you choose itself requires them.
+- Treat URLs and extraction patterns as trusted workflow configuration. Never use untrusted PR-controlled configuration with privileged secrets or access to private runner networks.
+- The action requests `Cache-Control: no-cache`, but cannot guarantee the origin or intermediary returns current metadata. Publish accurate version metadata and configure caching appropriately.
+
 ## Supported Files
 
 | File | Registry |
@@ -166,7 +214,7 @@ When `package.json` contains version `1.2.3`, this checks `ghcr.io/acme/my-plugi
 | `go.mod` | Go module proxy |
 | `package.json` with `registry: vscode-marketplace` | VS Code Marketplace |
 
-With `file-format: raw`, any text file can be used when comparing against a Git ref.
+With `file-format: raw`, any text file can be used when comparing against a Git ref or an HTTPS URL.
 
 Cargo packages may inherit their version from `[workspace.package]` by declaring `version.workspace = true`. The action resolves both automatically discovered parent workspaces and an explicit `[package].workspace` path, including when reading the package from another Git ref.
 
@@ -175,10 +223,14 @@ Cargo packages may inherit their version from `[workspace.package]` by declaring
 | Input | Required | Default | Description |
 | --- | --- | --- | --- |
 | `file-path` | Yes | - | Path to a supported package manifest, or any file when `file-format=raw`. |
-| `file-format` | No | `auto` | `auto` uses a supported ecosystem parser. `raw` extracts with `version-pattern` and is only valid with `compare-source=git-ref`. |
+| `file-format` | No | `auto` | `auto` uses a supported ecosystem parser. `raw` extracts with `version-pattern` and is only valid with `compare-source=git-ref` or `http`. |
 | `package-name` | No | detected | Override the package name used for registry lookup. |
 | `registry` | No | `auto` | Registry to query: `auto`, `npm`, `pypi`, `maven-central`, `crates-io`, `go-proxy`, or `vscode-marketplace`. |
-| `compare-source` | No | `git-ref` | Comparison source: `git-ref`, `registry`, or `oci`. |
+| `compare-source` | No | `git-ref` | Comparison source: `git-ref`, `registry`, `oci`, or `http`. |
+| `compare-url` | With HTTP | - | Absolute HTTPS URL. Embedded credentials, fragments and redirects are not supported. |
+| `compare-version-pattern` | One HTTP extractor | - | Regex with exactly one capture group extracting the remote version. |
+| `compare-json-pointer` | One HTTP extractor | - | Non-empty JSON Pointer selecting a remote version string; mutually exclusive with `compare-version-pattern`. |
+| `compare-http-headers` | No | - | JSON object of string-valued request headers, only valid with HTTP. |
 | `compare-ref` | No | PR base ref | Git ref to compare against when `compare-source=git-ref`. |
 | `compare-file-path` | No | `file-path` | File path to read from the target ref when `compare-source=git-ref`. |
 | `allow-missing-compare-file` | No | `false` | When `true`, treat a missing comparison file at the target Git ref as an initial version instead of failing. |
@@ -200,7 +252,7 @@ Cargo packages may inherit their version from `[workspace.package]` by declaring
 | `compared-version` | Version used as the comparison target. |
 | `published-version` | Legacy alias for `compared-version`. |
 | `is-higher` | `true` when `compare-semver=true` and the local version is semver-greater than the compared version. |
-| `registry-detected` | Registry used for lookup, or an empty string when `compare-source=git-ref`. |
+| `registry-detected` | Registry used for lookup, or an empty string for other comparison sources. |
 | `package-name-detected` | Package name used for lookup. In raw mode, the explicit `package-name` or an empty string. |
 | `comparison-source-detected` | Comparison source used by the action. |
 | `compare-ref-resolved` | Resolved Git ref used when `compare-source=git-ref`. |
