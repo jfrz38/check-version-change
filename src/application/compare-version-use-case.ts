@@ -30,8 +30,8 @@ export interface CompareVersionExecution {
 }
 
 export async function executeCompareVersion(request: CompareVersionRequest): Promise<CompareVersionExecution> {
-  if (request.fileFormat.isRaw() && !request.compareSource.isGitRef()) {
-    throw new Error('file-format "raw" can only be used with compare-source "git-ref".');
+  if (request.fileFormat.isRaw() && !request.compareSource.isGitRef() && !request.compareSource.isHttp()) {
+    throw new Error('file-format "raw" can only be used with compare-source "git-ref" or "http".');
   }
 
   let registryDetected: SupportedRegistry | '';

@@ -13,7 +13,7 @@ export const SUPPORTED_REGISTRIES = [
 
 export type SupportedRegistry = typeof SUPPORTED_REGISTRIES[number];
 export type RegistryInput = SupportedRegistry | 'auto';
-export type CompareSource = 'registry' | 'git-ref' | 'oci';
+export type CompareSource = 'registry' | 'git-ref' | 'oci' | 'http';
 export type FileFormat = 'auto' | 'raw';
 
 export interface LocalPackageInfo {
@@ -30,6 +30,10 @@ export interface PublishedPackageInfo {
 }
 
 export interface ActionInputs {
+  compareUrl?: string;
+  compareVersionPattern?: string;
+  compareJsonPointer?: string;
+  compareHttpHeaders?: string;
   filePath: string;
   compareFilePath?: string;
   packageNameOverride?: string;

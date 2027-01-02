@@ -2,8 +2,9 @@ import path from 'node:path';
 import { CompareSource } from '../domain/value-objects/compare-source';
 import { FileFormat } from '../domain/value-objects/file-format';
 import type { RegistryInput } from '../types';
+import { HttpComparisonOptions, type HttpComparisonInputs } from './http-comparison-options';
 
-export interface CompareVersionRequestProps {
+export interface CompareVersionRequestProps extends HttpComparisonInputs {
   cwd: string;
   filePath: string;
   compareFilePath?: string;
@@ -22,6 +23,7 @@ export interface CompareVersionRequestProps {
 }
 
 export class CompareVersionRequest {
+  readonly httpOptions?: HttpComparisonOptions;
   readonly cwd: string;
   readonly filePath: string;
   readonly compareFilePath: string;
@@ -40,6 +42,11 @@ export class CompareVersionRequest {
   readonly ociToken: string;
 
   constructor(props: CompareVersionRequestProps) {
+    if (props.compareSource.isHttp()) {
+      this.httpOptions = new HttpComparisonOptions(props);
+    } else if ([props.compareUrl, props.compareVersionPattern, props.compareJsonPointer, props.compareHttpHeaders].some((value) => value !== undefined && value !== '')) {
+      throw new Error('HTTP comparison inputs require compare-source "http".');
+    }
     this.cwd = props.cwd;
     this.filePath = path.resolve(props.cwd, props.filePath);
     this.hasExplicitCompareFilePath = Boolean(props.compareFilePath?.trim());

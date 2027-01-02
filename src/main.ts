@@ -120,6 +120,10 @@ export async function run(): Promise<ActionOutputs> {
     core.setSecret(ociToken);
   }
   const request = new CompareVersionRequest({
+    compareUrl: core.getInput('compare-url'),
+    compareVersionPattern: core.getInput('compare-version-pattern'),
+    compareJsonPointer: core.getInput('compare-json-pointer'),
+    compareHttpHeaders: core.getInput('compare-http-headers'),
     cwd: process.cwd(),
     registry: (core.getInput('registry') || 'auto').trim().toLowerCase() as never,
     compareSource: CompareSource.fromInput(core.getInput('compare-source')),
@@ -136,6 +140,11 @@ export async function run(): Promise<ActionOutputs> {
     ociUsername: core.getInput('oci-username').trim() || github.context.actor,
     ociToken,
   });
+  for (const value of Object.values(request.httpOptions?.headers ?? {})) {
+    if (value) {
+      core.setSecret(value);
+    }
+  }
   if (request.compareSource.isOci() && failurePolicy.failOnNotHigher) {
     throw new Error('The "fail-on-not-higher" input cannot be used with compare-source "oci".');
   }

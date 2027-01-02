@@ -38,7 +38,7 @@ export function countCaptureGroups(pattern: string): number {
       continue;
     }
 
-    if (nextTwo === '?<') {
+    if (nextTwo === '?<' && pattern[index + 3] !== '=' && pattern[index + 3] !== '!') {
       count += 1;
     }
   }

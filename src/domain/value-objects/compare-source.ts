@@ -21,7 +21,11 @@ export class CompareSource {
       return new CompareSource('oci');
     }
 
-    throw new Error(`Unsupported compare-source "${rawValue}". Expected "registry", "git-ref", or "oci".`);
+    if (normalized === 'http') {
+      return new CompareSource('http');
+    }
+
+    throw new Error(`Unsupported compare-source "${rawValue}". Expected "registry", "git-ref", "oci", or "http".`);
   }
 
   isRegistry(): boolean {
@@ -34,5 +38,9 @@ export class CompareSource {
 
   isOci(): boolean {
     return this.value === 'oci';
+  }
+
+  isHttp(): boolean {
+    return this.value === 'http';
   }
 }

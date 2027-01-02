@@ -1,5 +1,5 @@
 name: 'check-version-change'
-description: 'Compare a local version with a registry, an OCI tag, or another Git ref.'
+description: 'Compare a local version with a registry, an OCI tag, an HTTPS URL, or another Git ref.'
 author: 'jfrz38'
 
 inputs:
@@ -8,7 +8,7 @@ inputs:
     required: true
 
   file-format:
-    description: 'How to read the file: auto uses a supported ecosystem parser; raw extracts the version with version-pattern and requires compare-source=git-ref'
+    description: 'How to read the file: auto uses a supported ecosystem parser; raw extracts the version with version-pattern and requires compare-source=git-ref or http'
     required: false
     default: 'auto'
 
@@ -22,9 +22,25 @@ inputs:
     default: 'auto'
 
   compare-source:
-    description: 'Where to check the local version: registry, git-ref, or oci'
+    description: 'Where to check the local version: registry, git-ref, oci, or http'
     required: false
     default: 'git-ref'
+
+  compare-url:
+    description: 'Absolute HTTPS URL to GET when compare-source=http. Embedded credentials, fragments, and redirects are not supported.'
+    required: false
+
+  compare-version-pattern:
+    description: 'Regex extracting the remote version from the HTTP response, with exactly one capture group. Mutually exclusive with compare-json-pointer.'
+    required: false
+
+  compare-json-pointer:
+    description: 'Non-empty RFC 6901 JSON Pointer selecting a version string from the HTTP response, for example /build/version. Mutually exclusive with compare-version-pattern.'
+    required: false
+
+  compare-http-headers:
+    description: 'Optional JSON object of string-valued HTTP request headers. Use GitHub Secrets for sensitive values.'
+    required: false
 
   compare-ref:
     description: 'Git ref to compare against when compare-source=git-ref. If omitted, the action uses the pull request base SHA or base branch.'
@@ -86,7 +102,7 @@ outputs:
     description: 'Version used as the comparison target, from the selected compare source'
 
   published-version:
-    description: 'Legacy alias for compared-version. With compare-source=registry it is the published version; with compare-source=git-ref it is the version read from the target ref'
+    description: 'Legacy alias for compared-version, including versions extracted from HTTP responses'
 
   is-higher:
     description: 'true when compare-semver is enabled and the local version is semver-greater than the compared version'

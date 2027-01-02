@@ -7,6 +7,7 @@ import { listFilesAtGitRef, readFileAtGitRef, resolveCompareFilePathAtGitRef, re
 import { extractVersionFromPattern } from '../utils/version-pattern';
 import type { PackageManifestSource, SupportedRegistry } from '../types';
 import type { CompareVersionRequest } from './compare-version-request';
+import { resolveHttpVersion } from './http-version-resolver';
 
 export interface ResolvedComparisonVersion {
   comparedVersion: string;
@@ -42,6 +43,14 @@ export async function resolveComparisonVersion(
   registryDetected: SupportedRegistry | '',
   packageNameDetected: string,
 ): Promise<ResolvedComparisonVersion> {
+  if (request.httpOptions) {
+    return {
+      comparedVersion: await resolveHttpVersion(request.httpOptions),
+      registryDetected: '',
+      compareRefResolved: '',
+      compareFilePathResolved: '',
+    };
+  }
   if (request.compareSource.isRegistry()) {
     if (!registryDetected) {
       throw new Error('A registry is required when compare-source is "registry".');

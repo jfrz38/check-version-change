@@ -115,6 +115,29 @@ describe('main', () => {
     });
   });
 
+  it('masks HTTP header values before making the request', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => {
+      expect(coreMock.setSecret).toHaveBeenCalledWith('Bearer fake-private-token');
+      expect(coreMock.setSecret).toHaveBeenCalledWith('fake-client-key');
+      return new Response('{"version":"1.0.0"}');
+    });
+    vi.stubGlobal('fetch', fetchImpl);
+    coreMock.getInput.mockImplementation((name: string) => ({
+      'file-path': 'package.json',
+      'compare-source': 'http',
+      'compare-url': 'https://example.test/metadata?key=fake-url-key',
+      'compare-json-pointer': '/version',
+      'compare-http-headers': '{"Authorization":"Bearer fake-private-token","X-Key":"fake-client-key"}',
+    } as Record<string, string>)[name] ?? '');
+    try {
+      const { run } = await import('../../src/main');
+      expect((await run()).comparedVersion).toBe('1.0.0');
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('extracts raw versions from an arbitrary file and a git ref without selecting an ecosystem', async () => {
     coreMock.getInput.mockImplementation((name: string) => {
       const inputs: Record<string, string> = {
@@ -251,7 +274,7 @@ describe('main', () => {
 
     const { run } = await import('../../src/main');
 
-    await expect(run()).rejects.toThrow('file-format "raw" can only be used with compare-source "git-ref".');
+    await expect(run()).rejects.toThrow('file-format "raw" can only be used with compare-source "git-ref" or "http".');
     expect(registryMock.detectRegistryFromFile).not.toHaveBeenCalled();
     expect(registryMock.ecosystemRegistry.fetchPublishedVersion).not.toHaveBeenCalled();
   });
